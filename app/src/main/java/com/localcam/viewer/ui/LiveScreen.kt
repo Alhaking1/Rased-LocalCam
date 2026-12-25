@@ -2,6 +2,7 @@ package com.localcam.viewer.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.view.Surface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -39,8 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -86,6 +89,8 @@ import com.localcam.viewer.util.MediaTools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private data class RecBadge(val text: String, val color: Color)
@@ -96,15 +101,15 @@ fun LiveScreen(nav: Navigator, id: Long) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val rootView = LocalView.current
-    val scope = rememberCoroutineScope()
 
     var refreshKey by remember { mutableIntStateOf(0) }
     var focusedLens by remember { mutableStateOf<Int?>(null) }
-    var useDvrip by remember { mutableStateOf(true) } // DVRIP separates channels 0, 1, 2 reliably on X3-WE20
+    var useDvrip by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var muted by remember { mutableStateOf(true) } // muted by default to avoid motor/static noise on open
+    var muted by remember { mutableStateOf(false) } // live audio ON by default
     var recBadge by remember { mutableStateOf<RecBadge?>(null) }
-    var snapUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var sdRecording by remember { mutableStateOf(false) }
+    var snapUri by remember { mutableStateOf<Uri?>(null) }
     var snapMsg by remember { mutableStateOf<String?>(null) }
     var showOverlay by remember { mutableStateOf(true) }
 
@@ -128,34 +133,40 @@ fun LiveScreen(nav: Navigator, id: Long) {
         }
     }
 
-    // Check SD recording status automatically when opening Live screen
+    // Check SD status + whether camera is currently recording
     LaunchedEffect(cam?.id, refreshKey) {
         val c = cam ?: return@LaunchedEffect
-        val badge = withContext(Dispatchers.IO) {
+        val (badge, isRec) = withContext(Dispatchers.IO) {
             runCatching {
                 DvripClient(c.host, c.dvripPort, timeoutMs = 4000).use { d ->
                     d.connect()
                     d.login(c.username, c.password)
                     val s = d.storageInfoSummary()
-                    when {
-                        s.contains("سليمة") -> RecBadge("تسجّل الآن · $s".replace("\n", " "), CamColors.Success)
-                        s.contains("تهيئة") -> RecBadge("لا تسجّل · البطاقة تحتاج تهيئة", CamColors.Warning)
+                    val rec = d.isSdRecording() ?: false
+                    val b = when {
+                        s.contains("سليمة") -> RecBadge(
+                            if (rec) "توجد ذاكرة سليمة · تسجّل الآن" else "توجد ذاكرة سليمة · التسجيل متوقف",
+                            if (rec) CamColors.Success else CamColors.Warning,
+                        )
+                        s.contains("تهيئة") -> RecBadge("الذاكرة تحتاج تهيئة", CamColors.Warning)
                         s.contains("حالة 15") || s.contains("0MB") -> {
-                            LocalNotifier.alertSdIssue(ctx, "تنبيه بطاقة الذاكرة", "الكاميرا لا تسجّل — خلل ببطاقة SD (0 ميجا)")
-                            RecBadge("لا تسجّل · خلل ببطاقة الذاكرة (0 ميجا)", CamColors.Danger)
+                            LocalNotifier.alertSdIssue(ctx, "تنبيه بطاقة الذاكرة", "خلل ببطاقة الذاكرة (0 ميجا)")
+                            RecBadge("خلل ببطاقة الذاكرة (0 ميجا)", CamColors.Danger)
                         }
                         s.contains("غير مكتشفة") -> {
-                            LocalNotifier.alertSdIssue(ctx, "تنبيه بطاقة الذاكرة", "لا توجد بطاقة SD مركّبة داخل الكاميرا")
-                            RecBadge("لا تسجّل · لا توجد بطاقة ذاكرة", CamColors.Danger)
+                            LocalNotifier.alertSdIssue(ctx, "تنبيه بطاقة الذاكرة", "لا توجد بطاقة ذاكرة داخل الكاميرا")
+                            RecBadge("لا توجد بطاقة ذاكرة", CamColors.Danger)
                         }
                         else -> RecBadge("حالة التخزين: $s".replace("\n", " "), CamColors.Warning)
                     }
+                    b to rec
                 }
             }.getOrElse {
-                RecBadge("حالة التسجيل غير متاحة", CamColors.TextMuted)
+                RecBadge("حالة الذاكرة غير متاحة", CamColors.TextMuted) to false
             }
         }
         recBadge = badge
+        sdRecording = isRec
     }
 
     if (cam == null) {
@@ -163,7 +174,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
         return
     }
 
-    // FULLSCREEN LANDSCAPE VIEW
+    // FULLSCREEN LANDSCAPE VIEW (pinch-to-zoom only)
     if (focusedLens != null) {
         val ch = focusedLens!!
         Box(
@@ -177,16 +188,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
                 }
                 .clickable { showOverlay = !showOverlay },
         ) {
-            LensFeed(
-                cam = cam,
-                channel = ch,
-                useDvrip = useDvrip,
-                useSubStream = false,
-                refreshKey = refreshKey,
-                zoom = zoom,
-                muted = muted,
-                modifier = Modifier.fillMaxSize(),
-            )
+            LensFeed(cam, ch, useDvrip, false, refreshKey, zoom, muted, Modifier.fillMaxSize())
             if (showOverlay) {
                 Row(
                     Modifier
@@ -195,19 +197,23 @@ fun LiveScreen(nav: Navigator, id: Long) {
                         .background(Color(0x990A101D))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { zoom = 1f; focusedLens = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color.White)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { zoom = 1f; focusedLens = null }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color.White)
+                        }
+                        Text("عدسة ${ch + 1}", color = Color.White, style = MaterialTheme.typography.titleMedium)
                     }
-                    Text("عدسة ${ch + 1}", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { muted = !muted }) {
+                        Text(if (muted) "تشغيل الصوت" else "كتم", color = CamColors.Accent)
+                    }
                 }
             }
         }
         return
     }
 
-    // Short, clean title (no long IP suffix)
     val shortTitle = cam.name.substringBefore(" (").trim().ifBlank { "الكاميرا" }
 
     AppScaffold(
@@ -233,7 +239,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
         ) {
             Spacer(Modifier.height(2.dp))
 
-            // Compact live recording status pill
+            // Compact SD & recording status pill
             recBadge?.let { b ->
                 Row(
                     Modifier
@@ -246,11 +252,11 @@ fun LiveScreen(nav: Navigator, id: Long) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(b.color))
-                    Text(b.text, style = MaterialTheme.typography.labelMedium, color = CamColors.TextPrimary, maxLines = 1)
+                    Text(b.text, style = MaterialTheme.typography.labelMedium, color = CamColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            // Main lens (large) with digital zoom
+            // Main lens (large) with pinch-to-zoom
             LensTile(
                 cam = cam,
                 channel = 0,
@@ -260,78 +266,70 @@ fun LiveScreen(nav: Navigator, id: Long) {
                 refreshKey = refreshKey,
                 zoom = zoom,
                 muted = muted,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoomChange, _ ->
+                            zoom = (zoom * zoomChange).coerceIn(1f, 4f)
+                        }
+                    },
                 onClick = { focusedLens = 0 },
             )
 
             // Lenses 2 and 3 simultaneously
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LensTile(
-                    cam = cam,
-                    channel = 1,
-                    label = "عدسة 2",
-                    useDvrip = useDvrip,
-                    useSubStream = true,
-                    refreshKey = refreshKey,
-                    zoom = 1f,
-                    muted = true,
-                    modifier = Modifier.weight(1f).aspectRatio(16f / 10f),
-                    onClick = { focusedLens = 1 },
+                    cam = cam, channel = 1, label = "عدسة 2", useDvrip = useDvrip, useSubStream = true,
+                    refreshKey = refreshKey, zoom = 1f, muted = true,
+                    modifier = Modifier.weight(1f).aspectRatio(16f / 10f), onClick = { focusedLens = 1 },
                 )
                 LensTile(
-                    cam = cam,
-                    channel = 2,
-                    label = "عدسة 3",
-                    useDvrip = useDvrip,
-                    useSubStream = true,
-                    refreshKey = refreshKey,
-                    zoom = 1f,
-                    muted = true,
-                    modifier = Modifier.weight(1f).aspectRatio(16f / 10f),
-                    onClick = { focusedLens = 2 },
+                    cam = cam, channel = 2, label = "عدسة 3", useDvrip = useDvrip, useSubStream = true,
+                    refreshKey = refreshKey, zoom = 1f, muted = true,
+                    modifier = Modifier.weight(1f).aspectRatio(16f / 10f), onClick = { focusedLens = 2 },
                 )
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Clean single-row quick actions (no wrapping!)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = { nav.go(Screen.Recordings(cam.id)) },
+                    modifier = Modifier.weight(1.2f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                ) { Text("التسجيلات", maxLines = 1) }
+                OutlinedButton(
+                    onClick = { muted = !muted },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("التسجيلات") }
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                ) { Text(if (muted) "تشغيل صوت" else "كتم", maxLines = 1) }
                 OutlinedButton(
                     onClick = {
                         if (activity != null) {
                             MediaTools.captureScreenSnapshot(activity, rootView, "rased") { uri ->
-                                if (uri != null) {
-                                    snapUri = uri
-                                    snapMsg = "تم حفظ اللقطة بالمعرض"
-                                    App.instance.events.log(cam.id, "INFO", "EXPORT", "حفظ لقطة شاشة")
-                                } else {
-                                    snapMsg = "تعذر حفظ اللقطة"
-                                }
+                                snapUri = uri
+                                snapMsg = if (uri != null) "تم حفظ اللقطة بالمعرض" else "تعذر حفظ اللقطة"
                             }
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("لقطة") }
-                if (!useDvrip) {
-                    OutlinedButton(
-                        onClick = { muted = !muted },
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text(if (muted) "كتم" else "صوت") }
-                }
+                    modifier = Modifier.weight(0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                ) { Text("لقطة", maxLines = 1) }
                 OutlinedButton(
                     onClick = { nav.go(Screen.Edit(cam.id)) },
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("إعدادات") }
+                    modifier = Modifier.weight(0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                ) { Text("إعدادات", maxLines = 1) }
             }
+
             if (snapMsg != null) {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CamColors.AccentSoft)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CamColors.AccentSoft)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -344,42 +342,34 @@ fun LiveScreen(nav: Navigator, id: Long) {
                 }
             }
 
+            // Fast PTZ + single fixed Home position + human auto-tracking
             PtzControlCard(cam = cam)
-            Spacer(Modifier.height(12.dp))
+
+            // Camera hardware controls (SD record, Floodlight, IR Night Vision, Motion)
+            CameraControlsCard(
+                cam = cam,
+                sdRecording = sdRecording,
+                onSdRecordingChanged = { sdRecording = it; refreshKey++ },
+            )
+
+            Spacer(Modifier.height(14.dp))
         }
     }
 }
 
 @Composable
 private fun LensTile(
-    cam: Camera,
-    channel: Int,
-    label: String,
-    useDvrip: Boolean,
-    useSubStream: Boolean,
-    refreshKey: Int,
-    zoom: Float,
-    muted: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
+    cam: Camera, channel: Int, label: String, useDvrip: Boolean, useSubStream: Boolean,
+    refreshKey: Int, zoom: Float, muted: Boolean, modifier: Modifier, onClick: () -> Unit,
 ) {
     Box(
-        modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black)
-            .border(1.dp, CamColors.CardBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black)
+            .border(1.dp, CamColors.CardBorder, RoundedCornerShape(14.dp)).clickable(onClick = onClick),
     ) {
         LensFeed(cam, channel, useDvrip, useSubStream, refreshKey, zoom, muted, Modifier.fillMaxSize())
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(6.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xAA0A101D))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
+                .background(Color(0xAA0A101D)).padding(horizontal = 8.dp, vertical = 3.dp),
         ) {
             Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
         }
@@ -388,14 +378,8 @@ private fun LensTile(
 
 @Composable
 private fun LensFeed(
-    cam: Camera,
-    channel: Int,
-    useDvrip: Boolean,
-    useSubStream: Boolean,
-    refreshKey: Int,
-    zoom: Float,
-    muted: Boolean,
-    modifier: Modifier,
+    cam: Camera, channel: Int, useDvrip: Boolean, useSubStream: Boolean,
+    refreshKey: Int, zoom: Float, muted: Boolean, modifier: Modifier,
 ) {
     val ctx = LocalContext.current
     val zoomMod = modifier.graphicsLayer(scaleX = zoom, scaleY = zoom)
@@ -404,6 +388,7 @@ private fun LensFeed(
         val session = remember(cam.id, channel) { DvripStreamSession(cam.copy(channel = channel), App.instance.events) }
         DisposableEffect(session) { onDispose { session.release() } }
         var surface by remember { mutableStateOf<Surface?>(null) }
+        LaunchedEffect(muted) { session.setMuted(muted) }
         LaunchedEffect(surface, useSubStream, refreshKey, channel) {
             val s = surface
             if (s != null) session.startLive(s, if (useSubStream) "Extra1" else "Main") else session.stop()
@@ -426,19 +411,14 @@ private fun LensFeed(
             if (useSubStream) u = u.replace(Regex("stream=\\d+"), "stream=1")
             u
         }
-        LaunchedEffect(muted) {
-            controller.player.volume = if (muted) 0f else 1f
-        }
+        LaunchedEffect(muted) { controller.player.volume = if (muted) 0f else 1f }
         LaunchedEffect(url, refreshKey) {
             val lan = withContext(Dispatchers.IO) { runCatching { LanGuard.requireLanUrl(url) } }
             if (lan.isSuccess) controller.play(url) else controller.fail("عنوان غير محلي")
         }
         val state by controller.state.collectAsState()
         Box(zoomMod) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { PlayerView(it).apply { useController = false; player = controller.player } },
-            )
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { PlayerView(it).apply { useController = false; player = controller.player } })
             FeedStatusOverlay(state)
         }
     }
@@ -453,13 +433,8 @@ private fun FeedStatusOverlay(state: StreamState) {
     } else if (state is StreamState.Failed) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                "غير متصل",
-                color = CamColors.Danger,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC0A101D))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                "غير متصل", color = CamColors.Danger, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xCC0A101D)).padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
     }
@@ -468,98 +443,67 @@ private fun FeedStatusOverlay(state: StreamState) {
 @Composable
 private fun PtzControlCard(cam: Camera) {
     val scope = rememberCoroutineScope()
-    var ptzStatus by remember { mutableStateOf<String?>(null) }
-    var savePresetMode by remember { mutableStateOf(false) }
+    val mutex = remember { Mutex() }
+    var status by remember { mutableStateOf<String?>(null) }
     var trackingOn by remember { mutableStateOf(false) }
 
-    fun toggleTracking() {
-        val next = !trackingOn
+    // Persistent client for snappy PTZ response (no TCP reconnect delay per tap)
+    var persistentClient by remember(cam.id) { mutableStateOf<DvripClient?>(null) }
+    DisposableEffect(cam.id) {
+        onDispose { runCatching { persistentClient?.close() }; persistentClient = null }
+    }
+
+    suspend fun withClient(block: (DvripClient) -> Int): Int = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            fun connectNew(): DvripClient = DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).also {
+                it.connect(); it.login(cam.username, cam.password)
+                persistentClient = it
+            }
+            val c = persistentClient ?: runCatching { connectNew() }.getOrElse { return@withContext -1 }
+            val r = runCatching { block(c) }.getOrNull()
+            if (r != null && r != -1) return@withContext r
+            // Retry once with fresh socket if stale
+            runCatching { c.close() }
+            persistentClient = null
+            runCatching { block(connectNew()) }.getOrDefault(-1)
+        }
+    }
+
+    fun move(cmd: PtzCommand, label: String) {
         scope.launch {
-            ptzStatus = if (next) "تفعيل التتبع…" else "إيقاف التتبع…"
-            val ret = withContext(Dispatchers.IO) {
-                runCatching {
-                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
-                        c.connect()
-                        c.login(cam.username, cam.password)
-                        c.setHumanTracking(next)
-                    }
-                }.getOrDefault(-1)
+            status = label
+            val ret = withClient { c ->
+                val r1 = c.ptzMove(0, cmd, step = 4, stop = false)
+                Thread.sleep(220)
+                c.ptzMove(0, cmd, step = -1, stop = true)
+                r1
             }
-            if (ret in DvripClient.OK) {
-                trackingOn = next
-                ptzStatus = if (next) "التتبع مفعّل ✓" else "التتبع متوقف"
-            } else {
-                ptzStatus = "غير مدعوم بالفيرموير ($ret)"
-            }
-            App.instance.events.log(cam.id, if (ret in DvripClient.OK) "INFO" else "WARN", "PTZ", "تتبع=$next (Ret=$ret)")
-            delay(1400)
-            ptzStatus = null
+            status = if (ret in DvripClient.OK) null else "غير مدعوم ($ret)"
+            if (ret in DvripClient.OK) { delay(100); status = null }
         }
     }
 
     fun homeAction(save: Boolean) {
         scope.launch {
-            ptzStatus = if (save) "حفظ المكان الثابت…" else "عودة للمكان الثابت…"
-            val ret = withContext(Dispatchers.IO) {
-                runCatching {
-                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
-                        c.connect()
-                        c.login(cam.username, cam.password)
-                        if (save) c.saveHome(0) else c.goHome(0)
-                    }
-                }.getOrDefault(-1)
-            }
-            ptzStatus = if (ret in DvripClient.OK) {
-                if (save) "تم حفظ المكان الثابت ✓" else "تمت العودة ✓"
-            } else {
-                "غير مدعوم ($ret)"
-            }
-            delay(1200)
-            ptzStatus = null
+            status = if (save) "حفظ الثابت…" else "العودة…"
+            val ret = withClient { c -> if (save) c.saveHome(0) else c.goHome(0) }
+            status = if (ret in DvripClient.OK) (if (save) "تم الحفظ ✓" else "تمت العودة ✓") else "غير مدعوم ($ret)"
+            delay(1200); status = null
         }
     }
 
-    fun preset(idx: Int) {
+    fun toggleTracking() {
+        val next = !trackingOn
         scope.launch {
-            ptzStatus = if (savePresetMode) "حفظ نقطة $idx…" else "نقطة $idx…"
-            val ret = withContext(Dispatchers.IO) {
-                runCatching {
-                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
-                        c.connect()
-                        c.login(cam.username, cam.password)
-                        c.ptzPreset(0, idx, save = savePresetMode)
-                    }
-                }.getOrDefault(-1)
-            }
-            val wasSave = savePresetMode
-            savePresetMode = false
-            ptzStatus = if (ret in DvripClient.OK) (if (wasSave) "تم حفظ نقطة $idx" else null) else "غير مدعوم ($ret)"
-            delay(1000)
-            ptzStatus = null
-        }
-    }
-
-    fun send(cmd: PtzCommand, label: String) {
-        scope.launch {
-            ptzStatus = label
-            val ret = withContext(Dispatchers.IO) {
-                runCatching {
-                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
-                        c.connect()
-                        c.login(cam.username, cam.password)
-                        val r1 = c.ptzMove(0, cmd, step = 3, stop = false)
-                        Thread.sleep(220)
-                        c.ptzMove(0, cmd, step = -1, stop = true)
-                        r1
-                    }
-                }.getOrDefault(-1)
-            }
-            App.instance.events.log(cam.id, if (ret in DvripClient.OK) "INFO" else "WARN", "PTZ", "$label (Ret=$ret)")
-            ptzStatus = if (ret in DvripClient.OK) null else "غير مدعوم ($ret)"
+            status = if (next) "تفعيل التتبع…" else "إيقاف التتبع…"
+            val ret = withClient { c -> c.setHumanTracking(next) }
             if (ret in DvripClient.OK) {
-                delay(120)
-                ptzStatus = null
+                trackingOn = next
+                status = if (next) "التتبع مفعّل ✓" else "التتبع متوقف"
+            } else {
+                status = "غير مدعوم ($ret)"
             }
+            delay(1200); status = null
         }
     }
 
@@ -571,69 +515,157 @@ private fun PtzControlCard(cam: Camera) {
         Column(
             Modifier.fillMaxWidth().padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("تحريك الكاميرا الرئيسية", style = MaterialTheme.typography.titleSmall)
-                ptzStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = CamColors.Accent) }
+                status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = CamColors.Accent) }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PtzButton(Icons.Default.KeyboardArrowUp, "أعلى") { send(PtzCommand.UP, "أعلى") }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "يمين") { send(PtzCommand.RIGHT, "يمين") }
+                PtzButton(Icons.Default.KeyboardArrowUp, "أعلى") { move(PtzCommand.UP, "أعلى") }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "يمين") { move(PtzCommand.RIGHT, "يمين") }
                     Box(
-                        Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(CamColors.AccentSoft)
-                            .border(1.dp, CamColors.Accent.copy(alpha = 0.5f), CircleShape),
+                        Modifier.size(48.dp).clip(CircleShape).background(CamColors.AccentSoft)
+                            .border(1.dp, CamColors.Accent.copy(alpha = 0.5f), CircleShape)
+                            .clickable { homeAction(save = false) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("تحريك", style = MaterialTheme.typography.labelSmall, color = CamColors.Accent, fontWeight = FontWeight.Bold)
+                        Text("العودة", style = MaterialTheme.typography.labelSmall, color = CamColors.Accent, fontWeight = FontWeight.Bold)
                     }
-                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "يسار") { send(PtzCommand.LEFT, "يسار") }
+                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "يسار") { move(PtzCommand.LEFT, "يسار") }
                 }
-                PtzButton(Icons.Default.KeyboardArrowDown, "أسفل") { send(PtzCommand.DOWN, "أسفل") }
+                PtzButton(Icons.Default.KeyboardArrowDown, "أسفل") { move(PtzCommand.DOWN, "أسفل") }
             }
-            // Quick PTZ presets
+
+            // Single fixed Home point + well-aligned auto-tracking row
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { homeAction(save = true) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) { Text("حفظ الموقع الثابت", maxLines = 1) }
+                Button(
+                    onClick = { homeAction(save = false) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CamColors.Surface, contentColor = CamColors.TextPrimary),
+                ) { Text("العودة إليه", maxLines = 1) }
+            }
             Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf(1, 2, 3).forEach { i ->
+                Text("تتبع الأشخاص تلقائيًا", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = trackingOn, onCheckedChange = { toggleTracking() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraControlsCard(
+    cam: Camera,
+    sdRecording: Boolean,
+    onSdRecordingChanged: (Boolean) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf<String?>(null) }
+    var lightMode by remember { mutableStateOf("Close") }
+    var nightMode by remember { mutableIntStateOf(0) }
+    var motionOn by remember { mutableStateOf(false) }
+
+    fun runCmd(label: String, action: (DvripClient) -> Int, onOk: () -> Unit = {}) {
+        scope.launch {
+            msg = "$label…"
+            val ret = withContext(Dispatchers.IO) {
+                runCatching {
+                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
+                        c.connect(); c.login(cam.username, cam.password)
+                        action(c)
+                    }
+                }.getOrDefault(-1)
+            }
+            if (ret in DvripClient.OK) {
+                onOk()
+                msg = "تم ✓"
+            } else {
+                msg = "غير مدعوم ($ret)"
+            }
+            delay(1200); msg = null
+        }
+    }
+
+    Card(
+        Modifier.fillMaxWidth().border(1.dp, CamColors.CardBorder, RoundedCornerShape(16.dp)),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CamColors.Card),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("التحكم بالكاميرا", style = MaterialTheme.typography.titleSmall)
+                msg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = CamColors.Accent) }
+            }
+
+            // Record on camera SD card (start/stop)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val next = !sdRecording
+                        runCmd(if (next) "بدء التسجيل" else "إيقاف التسجيل", { it.setSdRecording(next) }) {
+                            onSdRecordingChanged(next)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (sdRecording) CamColors.Danger else CamColors.Accent,
+                        contentColor = if (sdRecording) Color.White else CamColors.Bg,
+                    ),
+                ) {
+                    Text(if (sdRecording) "إيقاف التسجيل على ذاكرة الكاميرا" else "بدء التسجيل على ذاكرة الكاميرا")
+                }
+            }
+
+            // Floodlight (White LED)
+            Text("كشاف الإضاءة", style = MaterialTheme.typography.labelMedium, color = CamColors.TextMuted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Close" to "إيقاف", "KeepOpen" to "تشغيل", "Intelligent" to "مع الحركة").forEach { (k, lbl) ->
                     FilterChip(
-                        selected = false,
-                        onClick = { preset(i) },
-                        label = { Text("نقطة $i") },
+                        selected = lightMode == k,
+                        onClick = { runCmd(lbl, { it.setWhiteLight(k) }) { lightMode = k } },
+                        label = { Text(lbl, maxLines = 1) },
                         modifier = Modifier.weight(1f),
                     )
                 }
-                FilterChip(
-                    selected = savePresetMode,
-                    onClick = { savePresetMode = !savePresetMode },
-                    label = { Text(if (savePresetMode) "اختر نقطة" else "حفظ") },
-                )
             }
-            // Human auto-tracking & fixed Home return position
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterChip(
-                    selected = trackingOn,
-                    onClick = ::toggleTracking,
-                    label = { Text(if (trackingOn) "تتبع: يعمل" else "تتبع الأشخاص") },
+
+            // Night Vision / IR
+            Text("التصوير الليلي", style = MaterialTheme.typography.labelMedium, color = CamColors.TextMuted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "تلقائي", 2 to "تحت الحمراء", 1 to "ملون").forEach { (k, lbl) ->
+                    FilterChip(
+                        selected = nightMode == k,
+                        onClick = { runCmd(lbl, { it.setNightVision(k) }) { nightMode = k } },
+                        label = { Text(lbl, maxLines = 1) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Motion detection
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("حساس كشف الحركة", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = motionOn,
+                    onCheckedChange = {
+                        val next = !motionOn
+                        runCmd("كشف الحركة", { it.setMotionDetect(next) }) { motionOn = next }
+                    },
                 )
-                OutlinedButton(
-                    onClick = { homeAction(save = true) },
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("حفظ الثابت") }
-                OutlinedButton(
-                    onClick = { homeAction(save = false) },
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("العودة") }
             }
         }
     }
@@ -645,7 +677,7 @@ private fun PtzButton(icon: ImageVector, desc: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = CircleShape,
         color = CamColors.Surface,
-        modifier = Modifier.size(48.dp).border(1.dp, CamColors.CardBorder, CircleShape),
+        modifier = Modifier.size(50.dp).border(1.dp, CamColors.CardBorder, CircleShape),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = desc, tint = CamColors.TextPrimary, modifier = Modifier.size(28.dp))

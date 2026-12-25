@@ -397,6 +397,69 @@ class DvripClient(
     /** Saves the current position as the Home preset (Preset 1). */
     fun saveHome(channel: Int = 0): Int = ptzPreset(channel, 1, save = true)
 
+    /** Generic Xiongmai config get/set helpers (msg 1042 / 1040). */
+    fun getConfig(name: String): JSONObject? {
+        return try {
+            val r = request(MSG_CONFIG_GET, JSONObject().put("Name", name).put("SessionID", sid))
+            r.optJSONObject(name)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun setConfig(name: String, obj: JSONObject): Int {
+        return try {
+            request(MSG_CONFIG_SET, JSONObject().put("Name", name).put("SessionID", sid).put(name, obj))
+                .optInt("Ret", -1)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    /**
+     * Controls the camera's white floodlight LED:
+     * "KeepOpen" = always ON, "Close" = OFF, "Intelligent" = auto ON when motion detected.
+     */
+    fun setWhiteLight(mode: String): Int {
+        val cfg = getConfig("Camera.WhiteLight") ?: JSONObject()
+        cfg.put("WorkMode", mode)
+        return setConfig("Camera.WhiteLight", cfg)
+    }
+
+    /**
+     * Controls night vision / IR mode (Camera.Param.[0] DayNightColor):
+     * 0 = Auto, 2 = IR (B&W), 1 = Color night.
+     */
+    fun setNightVision(mode: Int): Int {
+        val cfg = getConfig("Camera.Param.[0]") ?: return -1
+        cfg.put("DayNightColor", mode)
+        return setConfig("Camera.Param.[0]", cfg)
+    }
+
+    /** Enables/disables motion detection on the camera (Detect.MotionDetect.[0]). */
+    fun setMotionDetect(enabled: Boolean): Int {
+        val cfg = getConfig("Detect.MotionDetect.[0]") ?: return -1
+        cfg.put("Enable", enabled)
+        return setConfig("Detect.MotionDetect.[0]", cfg)
+    }
+
+    /**
+     * Starts/stops continuous recording onto the camera's SD card (Record.[0]).
+     * Never writes to the phone.
+     */
+    fun setSdRecording(enabled: Boolean): Int {
+        val cfg = getConfig("Record.[0]") ?: return -1
+        cfg.put("RecordMode", if (enabled) "ConfigRecord" else "ClosedRecord")
+        return setConfig("Record.[0]", cfg)
+    }
+
+    /** Reads whether the camera is currently configured to record onto SD. */
+    fun isSdRecording(): Boolean? {
+        val cfg = getConfig("Record.[0]") ?: return null
+        val mode = cfg.optString("RecordMode", "")
+        return if (mode.isEmpty()) null else !mode.equals("ClosedRecord", true)
+    }
+
     /** Downloads a selected time segment from the SD card (PlayMode: ByTime). */
     fun downloadTimeRange(
         channel: Int,

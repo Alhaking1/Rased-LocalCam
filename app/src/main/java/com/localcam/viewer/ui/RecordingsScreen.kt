@@ -103,12 +103,6 @@ fun RecordingsScreen(nav: Navigator, id: Long) {
     AppScaffold(
         title = "التسجيلات",
         onBack = nav::back,
-        actions = {
-            TextButton(onClick = { importPicker.launch(arrayOf("*/*")) }) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(" استيراد", maxLines = 1)
-            }
-        },
     ) { pad ->
         if (cam == null) {
             LoadingBox()
@@ -411,10 +405,10 @@ private fun RecordingsContent(
             }
         }
 
-        // Clean date selector: ONLY Today | Yesterday | Pick Date
+        // Clean date selector aligned on the right (RTL start): Today | Yesterday | Pick Date
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FilterChip(

@@ -38,9 +38,16 @@ class DvripStreamSession(private val cam: Camera, private val events: EventLog) 
     val fileProgress: StateFlow<Float> = _fileProgress.asStateFlow()
 
     @Volatile private var activeDecoder: XmVideoDecoder? = null
+    @Volatile private var activeAudio: XmAudioPlayer? = null
     @Volatile private var desiredPaused: Boolean = false
     @Volatile private var desiredSpeed: Int = 1
+    @Volatile private var desiredMuted: Boolean = false
     @Volatile private var pendingSeekFraction: Float? = null
+
+    fun setMuted(m: Boolean) {
+        desiredMuted = m
+        activeAudio?.muted = m
+    }
 
     fun setPaused(p: Boolean) {
         desiredPaused = p
@@ -69,11 +76,16 @@ class DvripStreamSession(private val cam: Camera, private val events: EventLog) 
             _state.value = StreamState.Connecting(1)
             _fileProgress.value = 0f
             val decoder = XmVideoDecoder(surface, pace = true) { _state.value = StreamState.Playing("ملف محلي · $it") }
+            val audio = XmAudioPlayer().also { it.muted = desiredMuted }
             decoder.paused = desiredPaused
             decoder.speed = desiredSpeed
             activeDecoder = decoder
+            activeAudio = audio
             try {
-                val parser = XmFrameParser { decoder.onFrame(it) }
+                val parser = XmFrameParser { f ->
+                    if (f.isVideo) decoder.onFrame(f)
+                    else if (f.type == 0xFA && !desiredPaused) audio.onFrame(f)
+                }
                 FileInputStream(file).use { ins ->
                     val seekFrac = pendingSeekFraction
                     pendingSeekFraction = null
@@ -115,6 +127,8 @@ class DvripStreamSession(private val cam: Camera, private val events: EventLog) 
             } catch (e: Exception) {
                 _state.value = StreamState.Failed("تعذر تشغيل الملف: ${e.message ?: e.javaClass.simpleName}")
             } finally {
+                activeAudio = null
+                audio.release()
                 activeDecoder = null
                 decoder.release()
             }
@@ -126,6 +140,8 @@ class DvripStreamSession(private val cam: Camera, private val events: EventLog) 
         job = null
         activeClient?.close() // unblocks socket reads
         activeClient = null
+        activeAudio?.release()
+        activeAudio = null
         activeDecoder = null
         _state.value = StreamState.Idle
     }
@@ -179,13 +195,21 @@ class DvripStreamSession(private val cam: Camera, private val events: EventLog) 
             c.login(cam.username, cam.password)
             events.log(cam.id, "INFO", "DVRIP", "اتصال مباشر ($stream)")
             val decoder = XmVideoDecoder(surface, pace = false) { _state.value = StreamState.Playing("DVRIP · $it") }
+            val audio = XmAudioPlayer().also { it.muted = desiredMuted }
+            activeAudio = audio
             try {
                 val parser = XmFrameParser { f ->
-                    if (f.isVideo) framesThisSession++
-                    decoder.onFrame(f)
+                    if (f.isVideo) {
+                        framesThisSession++
+                        decoder.onFrame(f)
+                    } else if (f.type == 0xFA) {
+                        audio.onFrame(f)
+                    }
                 }
                 c.startMonitor(cam.channel, stream) { parser.feed(it) }
             } finally {
+                activeAudio = null
+                audio.release()
                 decoder.release()
             }
         }
