@@ -67,6 +67,8 @@ import com.localcam.viewer.dvrip.DvripException
 import com.localcam.viewer.dvrip.RecordFile
 import com.localcam.viewer.dvrip.XmMp4Exporter
 import com.localcam.viewer.player.DvripStreamSession
+import com.localcam.viewer.util.LocalNotifier
+import com.localcam.viewer.util.MediaTools
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,7 +81,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private class PlayTarget(val file: File, val growing: AtomicBoolean)
 
-private data class SdStatus(val label: String, val color: Color, val detail: String? = null)
+private data class SdStatus(
+    val label: String,
+    val color: Color,
+    val detail: String? = null,
+    val canFormat: Boolean = false,
+)
 
 @Composable
 fun RecordingsScreen(nav: Navigator, id: Long) {
@@ -138,6 +145,7 @@ private fun RecordingsContent(
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     val busy = downloadJob?.isActive == true
     var trimTarget by remember { mutableStateOf<RecordFile?>(null) }
+    var formatStep by remember { mutableIntStateOf(0) } // 0 = hidden, 1 = confirm1, 2 = confirm2
 
     val session = remember(cam.id) { DvripStreamSession(cam, events) }
     DisposableEffect(session) { onDispose { session.release() } }
@@ -189,9 +197,11 @@ private fun RecordingsContent(
                         val rawSd = c.storageInfoSummary()
                         val status = when {
                             rawSd.contains("سليمة") -> SdStatus(rawSd.replace("\n", " · "), CamColors.Success)
-                            rawSd.contains("تهيئة") -> SdStatus("بطاقة الذاكرة تحتاج تهيئة", CamColors.Warning, "لن تُحفظ تسجيلات قبل التهيئة")
-                            rawSd.contains("حالة 15") || rawSd.contains("0MB") ->
-                                SdStatus("خلل ببطاقة الذاكرة أو غير مقروءة (0 ميجا)", CamColors.Danger, "الكاميرا لا تستطيع الحفظ حاليًا؛ افحص البطاقة أو استبدلها")
+                            rawSd.contains("تهيئة") -> SdStatus("بطاقة الذاكرة تحتاج تهيئة", CamColors.Warning, "لن تُحفظ تسجيلات قبل التهيئة", canFormat = true)
+                            rawSd.contains("حالة 15") || rawSd.contains("0MB") -> {
+                                LocalNotifier.alertSdIssue(ctx, "تنبيه بطاقة الذاكرة", "خلل ببطاقة SD داخل الكاميرا (0 ميجا)")
+                                SdStatus("خلل ببطاقة الذاكرة أو غير مقروءة (0 ميجا)", CamColors.Danger, "الكاميرا لا تستطيع الحفظ حاليًا؛ افحص البطاقة أو هيّئها", canFormat = true)
+                            }
                             rawSd.contains("غير مكتشفة") ->
                                 SdStatus("لا توجد بطاقة ذاكرة", CamColors.Danger, "ركّب بطاقة SD لتفعيل التسجيل")
                             else -> SdStatus(rawSd.replace("\n", " · "), CamColors.Warning)
@@ -305,12 +315,12 @@ private fun RecordingsContent(
         }
     }
 
-    fun exportMp4(f: File) {
+    fun exportMp4(f: File, shareAfter: Boolean = false) {
         if (exportProgress.containsKey(f.name)) return
         exportProgress[f.name] = 0f
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val uri = withContext(Dispatchers.IO) {
                     var lastUi = 0f
                     XmMp4Exporter.exportToGallery(ctx, f, f.name) { p ->
                         if (p - lastUi >= 0.05f || p >= 1f) {
@@ -321,6 +331,9 @@ private fun RecordingsContent(
                 }
                 notice = "تم التصدير إلى المعرض (MP4)"
                 events.log(cam.id, "INFO", "EXPORT", "تصدير MP4: ${f.name}")
+                if (shareAfter) {
+                    MediaTools.shareUri(ctx, uri, "video/mp4", "مشاركة التسجيل")
+                }
             } catch (e: Exception) {
                 notice = "تعذر التصدير إلى MP4"
             } finally {
@@ -389,6 +402,11 @@ private fun RecordingsContent(
                 Column(Modifier.weight(1f)) {
                     Text(st.label, style = MaterialTheme.typography.titleSmall, color = CamColors.TextPrimary)
                     st.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = st.color) }
+                }
+                if (st.canFormat) {
+                    TextButton(onClick = { formatStep = 1 }) {
+                        Text("تهيئة", color = CamColors.Warning)
+                    }
                 }
             }
         }
@@ -499,9 +517,10 @@ private fun RecordingsContent(
                             Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                             Text("%.1f ميجا".format(f.length() / 1048576.0), style = MaterialTheme.typography.labelSmall)
                             if (ep != null) LinearProgressIndicator(progress = { ep }, modifier = Modifier.fillMaxWidth())
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 TextButton(onClick = { target = PlayTarget(f, AtomicBoolean(false)) }) { Text("تشغيل") }
-                                TextButton(onClick = { exportMp4(f) }, enabled = ep == null) { Text("حفظ بالمعرض") }
+                                TextButton(onClick = { exportMp4(f, false) }, enabled = ep == null) { Text("للمعرض") }
+                                TextButton(onClick = { exportMp4(f, true) }, enabled = ep == null) { Text("مشاركة") }
                                 TextButton(onClick = {
                                     if (target?.file == f) target = null
                                     f.delete(); locals = RecordingStore.list(dir, cam.id)
@@ -512,6 +531,48 @@ private fun RecordingsContent(
                 }
             }
         }
+    }
+
+    // Double-confirmation SD card format dialogs
+    if (formatStep == 1) {
+        AlertDialog(
+            onDismissRequest = { formatStep = 0 },
+            title = { Text("تهيئة بطاقة الذاكرة؟") },
+            text = { Text("تحذير: التهيئة تمسح جميع التسجيلات الموجودة على بطاقة SD داخل الكاميرا.") },
+            confirmButton = {
+                TextButton(onClick = { formatStep = 2 }) { Text("متابعة", color = CamColors.Warning) }
+            },
+            dismissButton = {
+                TextButton(onClick = { formatStep = 0 }) { Text("إلغاء") }
+            },
+        )
+    } else if (formatStep == 2) {
+        AlertDialog(
+            onDismissRequest = { formatStep = 0 },
+            title = { Text("تأكيد نهائي") },
+            text = { Text("هل أنت متأكد تمامًا من تهيئة بطاقة SD؟ لا يمكن التراجع عن هذه العملية.") },
+            confirmButton = {
+                Button(onClick = {
+                    formatStep = 0
+                    scope.launch {
+                        notice = "جارٍ تهيئة بطاقة الذاكرة…"
+                        val ret = withContext(Dispatchers.IO) {
+                            runCatching {
+                                DvripClient(cam.host, cam.dvripPort).use { c ->
+                                    c.connect(); c.login(cam.username, cam.password)
+                                    c.formatSdCard()
+                                }
+                            }.getOrDefault(-1)
+                        }
+                        notice = if (ret in DvripClient.OK) "تم إرسال أمر التهيئة ✓ انتظر قليلًا ثم أعد الفتح" else "تعذرت التهيئة (رمز $ret)"
+                        events.log(cam.id, if (ret in DvripClient.OK) "INFO" else "ERROR", "STORAGE", "تهيئة SD: Ret=$ret")
+                    }
+                }) { Text("نعم، تهيئة الآن") }
+            },
+            dismissButton = {
+                TextButton(onClick = { formatStep = 0 }) { Text("إلغاء") }
+            },
+        )
     }
 
     // Time-range clip trim dialog

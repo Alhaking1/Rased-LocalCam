@@ -328,6 +328,51 @@ class DvripClient(
         }
     }
 
+    /** Moves to or saves a PTZ preset position (1-based index). */
+    fun ptzPreset(channel: Int, index: Int, save: Boolean): Int {
+        val param = JSONObject()
+            .put("AUX", JSONObject().put("Number", 0).put("Status", "On"))
+            .put("Channel", channel)
+            .put("MenuOpts", "Enter")
+            .put("POINT", JSONObject().put("bottom", 0).put("left", 0).put("right", 0).put("top", 0))
+            .put("Pattern", "SetBegin")
+            .put("Preset", index.coerceIn(1, 255))
+            .put("Step", 5)
+            .put("Tour", 0)
+        val body = JSONObject()
+            .put("Name", "OPPTZControl")
+            .put("SessionID", sid)
+            .put(
+                "OPPTZControl", JSONObject()
+                    .put("Command", if (save) "SetPreset" else "GotoPreset")
+                    .put("Parameter", param)
+            )
+        return try {
+            request(MSG_PTZ_CONTROL, body).optInt("Ret", -1)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    /** Formats the camera's SD card (msg 1460 OPStorageManager). WARNING: erases all SD recordings. */
+    fun formatSdCard(): Int {
+        val body = JSONObject()
+            .put("Name", "OPStorageManager")
+            .put("SessionID", sid)
+            .put(
+                "OPStorageManager", JSONObject()
+                    .put("Action", "Clear")
+                    .put("PartNo", 0)
+                    .put("SerialNo", 0)
+                    .put("Type", "Data")
+            )
+        return try {
+            request(MSG_STORAGE_MANAGER, body).optInt("Ret", -1)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
     /** Downloads a selected time segment from the SD card (PlayMode: ByTime). */
     fun downloadTimeRange(
         channel: Int,
@@ -484,6 +529,7 @@ class DvripClient(
         const val MSG_PLAYBACK_DATA = 1426
         const val MSG_FILE_QUERY = 1440
         const val MSG_TIME_QUERY = 1452
+        const val MSG_STORAGE_MANAGER = 1460
         const val MSG_CHANGE_PASSWORD = 1488
         val OK = setOf(100, 515)
         val FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
