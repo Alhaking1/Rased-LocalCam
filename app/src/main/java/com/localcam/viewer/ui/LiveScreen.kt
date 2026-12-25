@@ -102,7 +102,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
     var focusedLens by remember { mutableStateOf<Int?>(null) }
     var useDvrip by remember { mutableStateOf(true) } // DVRIP separates channels 0, 1, 2 reliably on X3-WE20
     var zoom by remember { mutableFloatStateOf(1f) }
-    var muted by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(true) } // muted by default to avoid motor/static noise on open
     var recBadge by remember { mutableStateOf<RecBadge?>(null) }
     var snapUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var snapMsg by remember { mutableStateOf<String?>(null) }
@@ -470,6 +470,54 @@ private fun PtzControlCard(cam: Camera) {
     val scope = rememberCoroutineScope()
     var ptzStatus by remember { mutableStateOf<String?>(null) }
     var savePresetMode by remember { mutableStateOf(false) }
+    var trackingOn by remember { mutableStateOf(false) }
+
+    fun toggleTracking() {
+        val next = !trackingOn
+        scope.launch {
+            ptzStatus = if (next) "تفعيل التتبع…" else "إيقاف التتبع…"
+            val ret = withContext(Dispatchers.IO) {
+                runCatching {
+                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
+                        c.connect()
+                        c.login(cam.username, cam.password)
+                        c.setHumanTracking(next)
+                    }
+                }.getOrDefault(-1)
+            }
+            if (ret in DvripClient.OK) {
+                trackingOn = next
+                ptzStatus = if (next) "التتبع مفعّل ✓" else "التتبع متوقف"
+            } else {
+                ptzStatus = "غير مدعوم بالفيرموير ($ret)"
+            }
+            App.instance.events.log(cam.id, if (ret in DvripClient.OK) "INFO" else "WARN", "PTZ", "تتبع=$next (Ret=$ret)")
+            delay(1400)
+            ptzStatus = null
+        }
+    }
+
+    fun homeAction(save: Boolean) {
+        scope.launch {
+            ptzStatus = if (save) "حفظ المكان الثابت…" else "عودة للمكان الثابت…"
+            val ret = withContext(Dispatchers.IO) {
+                runCatching {
+                    DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
+                        c.connect()
+                        c.login(cam.username, cam.password)
+                        if (save) c.saveHome(0) else c.goHome(0)
+                    }
+                }.getOrDefault(-1)
+            }
+            ptzStatus = if (ret in DvripClient.OK) {
+                if (save) "تم حفظ المكان الثابت ✓" else "تمت العودة ✓"
+            } else {
+                "غير مدعوم ($ret)"
+            }
+            delay(1200)
+            ptzStatus = null
+        }
+    }
 
     fun preset(idx: Int) {
         scope.launch {
@@ -499,8 +547,8 @@ private fun PtzControlCard(cam: Camera) {
                     DvripClient(cam.host, cam.dvripPort, timeoutMs = 4000).use { c ->
                         c.connect()
                         c.login(cam.username, cam.password)
-                        val r1 = c.ptzMove(0, cmd, step = 6, stop = false)
-                        Thread.sleep(350)
+                        val r1 = c.ptzMove(0, cmd, step = 3, stop = false)
+                        Thread.sleep(220)
                         c.ptzMove(0, cmd, step = -1, stop = true)
                         r1
                     }
@@ -566,6 +614,26 @@ private fun PtzControlCard(cam: Camera) {
                     onClick = { savePresetMode = !savePresetMode },
                     label = { Text(if (savePresetMode) "اختر نقطة" else "حفظ") },
                 )
+            }
+            // Human auto-tracking & fixed Home return position
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = trackingOn,
+                    onClick = ::toggleTracking,
+                    label = { Text(if (trackingOn) "تتبع: يعمل" else "تتبع الأشخاص") },
+                )
+                OutlinedButton(
+                    onClick = { homeAction(save = true) },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("حفظ الثابت") }
+                OutlinedButton(
+                    onClick = { homeAction(save = false) },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("العودة") }
             }
         }
     }

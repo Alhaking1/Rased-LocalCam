@@ -157,8 +157,6 @@ class DvripClient(
             "h264" to "0x00000000",
             "*" to "0x00000000",
             "mp4" to "0x00000000",
-            "h264" to "0x00000001",
-            "*" to "0x00000001",
         )
         for ((type, streamType) in combos) {
             val res = listFiles(channel, from, to, type, streamType, onDebug)
@@ -373,6 +371,32 @@ class DvripClient(
         }
     }
 
+    /**
+     * Enables/disables Xiongmai human auto-tracking via standard DVRIP config (msg 1042/1040).
+     * Returns the camera's Ret code (100/515 = accepted; other = unsupported by firmware).
+     */
+    fun setHumanTracking(enabled: Boolean): Int {
+        return try {
+            val getReq = JSONObject().put("Name", "Camera.ParamEx.[0]").put("SessionID", sid)
+            val resp = request(MSG_CONFIG_GET, getReq)
+            val param = resp.optJSONObject("Camera.ParamEx.[0]") ?: return -1
+            param.put("IntelligentTrack", if (enabled) 1 else 0)
+            val setReq = JSONObject()
+                .put("Name", "Camera.ParamEx.[0]")
+                .put("SessionID", sid)
+                .put("Camera.ParamEx.[0]", param)
+            request(MSG_CONFIG_SET, setReq).optInt("Ret", -1)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    /** Moves the camera smoothly back to its saved Home preset (Preset 1). */
+    fun goHome(channel: Int = 0): Int = ptzPreset(channel, 1, save = false)
+
+    /** Saves the current position as the Home preset (Preset 1). */
+    fun saveHome(channel: Int = 0): Int = ptzPreset(channel, 1, save = true)
+
     /** Downloads a selected time segment from the SD card (PlayMode: ByTime). */
     fun downloadTimeRange(
         channel: Int,
@@ -520,6 +544,8 @@ class DvripClient(
         const val MSG_LOGIN = 1000
         const val MSG_KEEPALIVE = 1006
         const val MSG_SYSINFO = 1020
+        const val MSG_CONFIG_SET = 1040
+        const val MSG_CONFIG_GET = 1042
         const val MSG_PTZ_CONTROL = 1400
         const val MSG_MONITOR_START = 1410
         const val MSG_MONITOR_DATA = 1412
