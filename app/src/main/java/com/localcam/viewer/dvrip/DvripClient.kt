@@ -142,6 +142,21 @@ class DvripClient(
         }
     }
 
+    /** Sets the camera's internal clock to Yemen time (Asia/Aden, UTC+3) so recordings match local time. */
+    fun syncTimeToYemen(): Int {
+        return try {
+            val yemenNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Aden"))
+            val formatted = yemenNow.format(FMT)
+            val body = JSONObject()
+                .put("Name", "OPTimeSetting")
+                .put("SessionID", sid)
+                .put("OPTimeSetting", formatted)
+            request(MSG_TIME_SET, body).optInt("Ret", -1)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
     fun keepAlive() {
         sendPacket(MSG_KEEPALIVE, JSONObject().put("Name", "KeepAlive").put("SessionID", sid).toString())
     }
@@ -617,6 +632,7 @@ class DvripClient(
         const val MSG_PLAYBACK_CLAIM = 1424
         const val MSG_PLAYBACK_DATA = 1426
         const val MSG_FILE_QUERY = 1440
+        const val MSG_TIME_SET = 1450
         const val MSG_TIME_QUERY = 1452
         const val MSG_STORAGE_MANAGER = 1460
         const val MSG_CHANGE_PASSWORD = 1488

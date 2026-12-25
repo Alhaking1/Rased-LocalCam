@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @Composable
 fun EventsScreen(nav: Navigator) {
@@ -50,7 +51,11 @@ fun EventsScreen(nav: Navigator) {
     var filter by remember { mutableStateOf("الكل") }
     var list by remember { mutableStateOf<List<EventEntry>>(emptyList()) }
     LaunchedEffect(reload) { list = withContext(Dispatchers.IO) { App.instance.events.recent() } }
-    val fmt = remember { SimpleDateFormat("HH:mm:ss  dd/MM", Locale.US) }
+    val fmt = remember {
+        SimpleDateFormat("HH:mm:ss  dd/MM", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Aden")
+        }
+    }
 
     val filtered = remember(list, filter) {
         when (filter) {

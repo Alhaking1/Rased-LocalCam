@@ -141,6 +141,8 @@ fun LiveScreen(nav: Navigator, id: Long) {
                 DvripClient(c.host, c.dvripPort, timeoutMs = 4000).use { d ->
                     d.connect()
                     d.login(c.username, c.password)
+                    // Keep the camera's burned-in timestamp synced to Yemen time (UTC+3).
+                    d.syncTimeToYemen()
                     val s = d.storageInfoSummary()
                     val rec = d.isSdRecording() ?: false
                     val b = when {
@@ -666,6 +668,15 @@ private fun CameraControlsCard(
                         runCmd("كشف الحركة", { it.setMotionDetect(next) }) { motionOn = next }
                     },
                 )
+            }
+
+            // Sync camera internal clock to Yemen time (UTC+3)
+            OutlinedButton(
+                onClick = { runCmd("مزامنة وقت اليمن", { it.syncTimeToYemen() }) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("ضبط وقت الكاميرا على توقيت اليمن (UTC+3)")
             }
         }
     }
