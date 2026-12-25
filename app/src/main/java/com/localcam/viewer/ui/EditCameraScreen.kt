@@ -50,7 +50,7 @@ import kotlinx.coroutines.withContext
 fun EditCameraScreen(nav: Navigator, id: Long?, prefillHost: String?) {
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(id == null) }
-    var name by remember { mutableStateOf("كاميرا X3-WE20") }
+    var name by remember { mutableStateOf("كاميرا 1") }
     var host by remember { mutableStateOf(prefillHost ?: "") }
     var user by remember { mutableStateOf("admin") }
     var pass by remember { mutableStateOf("") }
@@ -73,6 +73,9 @@ fun EditCameraScreen(nav: Navigator, id: Long?, prefillHost: String?) {
                 dvripPort = c.dvripPort.toString(); channel = c.channel.toString(); mode = c.mode
             }
             loaded = true
+        } else {
+            val count = withContext(Dispatchers.IO) { App.instance.repo.list().size }
+            name = "كاميرا ${count + 1}"
         }
     }
 

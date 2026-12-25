@@ -18,9 +18,10 @@ object AutoConnect {
         repo: CameraRepository,
         events: EventLog,
     ): Long = withContext(Dispatchers.IO) {
-        val existing = repo.list().firstOrNull { it.host == host }
+        val all = repo.list()
+        val existing = all.firstOrNull { it.host == host }
         var cam = existing ?: Camera(
-            name = "X3-WE20 ($host)",
+            name = "كاميرا ${all.size + 1}",
             host = host,
             username = "admin",
             password = "",
