@@ -28,8 +28,11 @@ object KnownPorts {
     const val ONVIF_XM = 8899
     const val DVRIP = 34567
 
+    /** Ports that confirm a device is actually an IP camera (never plain routers with HTTP 80 only). */
+    val CAMERA_SIGNATURE = setOf(DVRIP, RTSP, 8554, ONVIF_XM)
+
     /** Ports used when sweeping the subnet (kept short for speed). */
-    val DISCOVERY = listOf(DVRIP, RTSP, ONVIF_XM, 80, 8080, 6668)
+    val DISCOVERY = listOf(DVRIP, RTSP, 8554, ONVIF_XM)
 
     /** Ports checked in a full diagnostic of one camera. */
     val ALL = listOf(554, 8554, 80, 8080, 8000, 8899, 34567, 34599, 6668, 5000, 23, 9530)
@@ -93,7 +96,8 @@ class LanDiscovery(private val ctx: Context, private val binder: WifiNetworkBind
             ports.map { p -> async { if (PortScanner.isOpen(gw, p, 450)) p else null } }
                 .awaitAll().filterNotNull().sorted()
         }
-        if (open.isEmpty()) null else DiscoveredHost(gw.hostAddress!!, open)
+        // Ignore ordinary Wi-Fi routers that do not expose any camera protocol port.
+        if (open.none { it in KnownPorts.CAMERA_SIGNATURE }) null else DiscoveredHost(gw.hostAddress!!, open)
     }
 
     /** Sweeps the local /24 for camera-like ports. Only private ranges are ever scanned. */

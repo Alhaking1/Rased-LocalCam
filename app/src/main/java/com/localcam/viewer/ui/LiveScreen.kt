@@ -182,41 +182,12 @@ fun LiveScreen(nav: Navigator, id: Long) {
                         .background(Color(0x990A101D))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Start,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { zoom = 1f; focusedLens = null }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color.White)
-                        }
-                        Text("عدسة ${ch + 1}", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { zoom = 1f; focusedLens = null }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color.White)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(1f, 2f, 3f).forEach { z ->
-                            FilterChip(
-                                selected = zoom == z,
-                                onClick = { zoom = z },
-                                label = { Text("${z.toInt()}x") },
-                            )
-                        }
-                    }
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(Color(0x990A101D))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تكبير", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Slider(
-                            value = zoom,
-                            onValueChange = { zoom = it },
-                            valueRange = 1f..4f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("%.1fx".format(zoom), color = CamColors.Accent, style = MaterialTheme.typography.labelSmall)
-                    }
+                    Text("عدسة ${ch + 1}", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -231,7 +202,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
         onBack = nav::back,
         actions = {
             TextButton(onClick = { useDvrip = !useDvrip; refreshKey++ }) {
-                Text(if (useDvrip) "DVRIP" else "RTSP", color = CamColors.Accent, fontWeight = FontWeight.Bold)
+                Text(if (useDvrip) "مباشر" else "قياسي", color = CamColors.Accent, fontWeight = FontWeight.Bold)
             }
             IconButton(onClick = { refreshKey++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "تحديث")
@@ -318,11 +289,7 @@ fun LiveScreen(nav: Navigator, id: Long) {
                 ) { Text("الإعدادات") }
             }
 
-            PtzControlCard(
-                cam = cam,
-                zoom = zoom,
-                onZoomChange = { zoom = it.coerceIn(1f, 4f) },
-            )
+            PtzControlCard(cam = cam)
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -439,11 +406,7 @@ private fun FeedStatusOverlay(state: StreamState) {
 }
 
 @Composable
-private fun PtzControlCard(
-    cam: Camera,
-    zoom: Float,
-    onZoomChange: (Float) -> Unit,
-) {
+private fun PtzControlCard(cam: Camera) {
     val scope = rememberCoroutineScope()
     var ptzStatus by remember { mutableStateOf<String?>(null) }
 
@@ -485,44 +448,23 @@ private fun PtzControlCard(
                 Text("تحريك الكاميرا الرئيسية", style = MaterialTheme.typography.titleSmall)
                 ptzStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = CamColors.Accent) }
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PtzButton(Icons.Default.KeyboardArrowUp, "أعلى") { send(PtzCommand.UP, "أعلى") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "يمين") { send(PtzCommand.RIGHT, "يمين") }
-                        Box(
-                            Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(CamColors.AccentSoft)
-                                .border(1.dp, CamColors.Accent.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("تحريك", style = MaterialTheme.typography.labelSmall, color = CamColors.Accent, fontWeight = FontWeight.Bold)
-                        }
-                        PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "يسار") { send(PtzCommand.LEFT, "يسار") }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PtzButton(Icons.Default.KeyboardArrowUp, "أعلى") { send(PtzCommand.UP, "أعلى") }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, "يمين") { send(PtzCommand.RIGHT, "يمين") }
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(CamColors.AccentSoft)
+                            .border(1.dp, CamColors.Accent.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("تحريك", style = MaterialTheme.typography.labelSmall, color = CamColors.Accent, fontWeight = FontWeight.Bold)
                     }
-                    PtzButton(Icons.Default.KeyboardArrowDown, "أسفل") { send(PtzCommand.DOWN, "أسفل") }
+                    PtzButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "يسار") { send(PtzCommand.LEFT, "يسار") }
                 }
-
-                // Smooth digital zoom (always works on the live video)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Button(
-                        onClick = { onZoomChange(zoom + 0.5f) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CamColors.Surface, contentColor = CamColors.TextPrimary),
-                    ) { Text("+ تكبير") }
-                    Text("%.1fx".format(zoom), style = MaterialTheme.typography.labelSmall, color = CamColors.Accent)
-                    Button(
-                        onClick = { onZoomChange(zoom - 0.5f) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CamColors.Surface, contentColor = CamColors.TextPrimary),
-                    ) { Text("− تصغير") }
-                }
+                PtzButton(Icons.Default.KeyboardArrowDown, "أسفل") { send(PtzCommand.DOWN, "أسفل") }
             }
         }
     }
