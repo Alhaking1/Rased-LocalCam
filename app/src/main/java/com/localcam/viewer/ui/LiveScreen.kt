@@ -351,7 +351,13 @@ fun LiveScreen(nav: Navigator, id: Long) {
             CameraControlsCard(
                 cam = cam,
                 sdRecording = sdRecording,
-                onSdRecordingChanged = { sdRecording = it; refreshKey++ },
+                onSdRecordingChanged = { next ->
+                    sdRecording = next
+                    recBadge = RecBadge(
+                        if (next) "توجد ذاكرة سليمة · تسجّل الآن" else "توجد ذاكرة سليمة · التسجيل متوقف",
+                        if (next) CamColors.Success else CamColors.Warning,
+                    )
+                },
             )
 
             Spacer(Modifier.height(14.dp))

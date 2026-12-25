@@ -11,6 +11,7 @@ import com.localcam.viewer.dvrip.XmFrame
  */
 class XmAudioPlayer {
     private var track: AudioTrack? = null
+    private var pcmBuf = ShortArray(1024)
     @Volatile var muted: Boolean = false
         set(value) {
             field = value
@@ -20,19 +21,16 @@ class XmAudioPlayer {
     fun onFrame(f: XmFrame) {
         if (f.type != 0xFA || f.data.isEmpty()) return
         // Skip the 4-byte Xiongmai audio subheader if present (often 00 01 50 00)
-        val raw = if (f.data.size > 4 && f.data[0].toInt() == 0 && f.data[1].toInt() == 1) {
-            f.data.copyOfRange(4, f.data.size)
-        } else {
-            f.data
-        }
-        if (raw.isEmpty()) return
+        val off = if (f.data.size > 4 && f.data[0].toInt() == 0 && f.data[1].toInt() == 1) 4 else 0
+        val count = f.data.size - off
+        if (count <= 0) return
         if (track == null) open()
         val t = track ?: return
-        val pcm = ShortArray(raw.size)
-        for (i in raw.indices) {
-            pcm[i] = alawToPcm(raw[i])
+        if (pcmBuf.size < count) pcmBuf = ShortArray(count)
+        for (i in 0 until count) {
+            pcmBuf[i] = alawToPcm(f.data[off + i])
         }
-        runCatching { t.write(pcm, 0, pcm.size) }
+        runCatching { t.write(pcmBuf, 0, count) }
     }
 
     private fun open() {
