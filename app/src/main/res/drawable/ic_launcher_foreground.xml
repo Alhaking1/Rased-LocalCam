@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Sleek shield/aperture outer ring (safe zone 28..80) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,29 A25,25 0 1,1 53.99,29 Z"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="3.2" />
+
+    <!-- Dark inner lens housing -->
+    <path
+        android:fillColor="#0D192B"
+        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z" />
+
+    <!-- Primary iris ring with gradient -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,39 A15,15 0 1,1 53.99,39 Z"
+        android:strokeWidth="3.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="69"
+                android:endY="69"
+                android:startX="39"
+                android:startY="39"
+                android:type="linear">
+                <item android:color="#5EEAD4" android:offset="0" />
+                <item android:color="#0D9488" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner optic pupil -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M54,46 A8,8 0 1,1 53.99,46 Z" />
+    <path
+        android:fillColor="#0A101D"
+        android:pathData="M54,49.5 A4.5,4.5 0 1,1 53.99,49.5 Z" />
+
+    <!-- Optic specular highlight -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M57.2,49.2 A1.8,1.8 0 1,1 57.19,49.2 Z" />
+
+    <!-- Live indicator dot -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M71,35 A3.2,3.2 0 1,1 70.99,35 Z" />
+</vector>

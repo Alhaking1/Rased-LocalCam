@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cameras on a LAN speak plain HTTP (ONVIF) / RTSP. Network Security Config cannot express
+     IP ranges, so cleartext is allowed here and LAN-only is enforced in code by LanGuard,
+     which rejects every non-private destination before any socket is opened. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
